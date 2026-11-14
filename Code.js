@@ -47,6 +47,7 @@ function doPost(e) {
         case 'settlementConfirm':result=settlementConfirm_(user,req.settlementId||'',appUrl);break;
         case 'member':result=member_(user,appUrl);break;
          case 'memberApproved':result=memberApproved_(user,req.memberUid||'',appUrl);break;
+        case 'entryApproved':result=entryApproved_(user,req.entryId||'',appUrl);break;
         default:throw new Error('不明な操作です');
       }
     }
@@ -168,6 +169,44 @@ function test_(user, appUrl) {
     '','送信操作：'+user.name+'（'+user.email+'）'
   ],appUrl,'会計簿を開く');
   return {ok:true,recipients:to,treasurerRecipients:accounting,viewerRecipients:officers};
+}
+
+/* v214: 承認完了通知。Firebaseの確定済み伝票を再取得して、承認者・申請者を照合する。 */
+function entryApproved_(user, entryId, appUrl) {
+  if (!['admin','treasurer','viewer'].includes(user.role)) throw new Error('承認通知を送る権限がありません');
+  if (!entryId || !/^[A-Za-z0-9_-]{1,160}$/.test(entryId)) throw new Error('伝票IDが不正です');
+  const ent = read_('entries/' + entryId, user.token);
+  if (!ent || ent.status !== 'approved' || ent.type !== 'expense') throw new Error('承認済みの支出伝票ではありません');
+  if (ent.testMode || ent.diagnosticRunId) return {ok:true,skipped:true,reason:'診断用伝票'};
+  if (ent.approvedBy !== user.uid || !ent.approvedAt) throw new Error('この伝票を承認した本人だけが通知できます');
+  if (!ent.createdBy || ent.createdBy === user.uid || ent.lastRevisedBy === user.uid) throw new Error('自己承認の伝票は通知できません');
+  const applicant = read_('members/' + ent.createdBy, user.token);
+  if (!applicant || !applicant.email || applicant.status === 'removed') return {ok:true,skipped:true,reason:'申請者メール未登録'};
+  const email = String(applicant.email).trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('申請者のメールアドレスが不正です');
+  const dedupeKey = 'entryApproved_' + entryId + '_' + String(ent.approvedAt);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const props = PropertiesService.getScriptProperties();
+    if (props.getProperty(dedupeKey) === 'sent') return {ok:true,skipped:true,reason:'送信済み'};
+    const settlePending = ent.settleState === 'pending';
+    const lines = [
+      (applicant.name || '申請者') + ' 様', '',
+      '支出申請が承認されました。', '',
+      '伝票番号：' + (ent.voucherNo || entryId),
+      '支払日：' + (ent.date || '－'),
+      '金額：' + yen_(ent.amount),
+      '用途：' + (ent.purpose || '－'),
+      '支払先：' + (ent.payee || '－'),
+      '承認者：' + (ent.approvedByName || user.name || '会計担当'),
+      '現在の状態：' + (settlePending ? '精算待ち' : '承認済み'),
+      settlePending ? '※承認は完了していますが、立替金の精算はまだ完了していません。' : '※必要な手続きは伝票画面でご確認ください。'
+    ];
+    send_([email], '【らくっと】支出申請が承認されました（' + (ent.voucherNo || entryId) + '）', lines, appUrl + '?open=' + encodeURIComponent(entryId), '承認済み伝票を確認する');
+    props.setProperty(dedupeKey,'sent');
+    return {ok:true,sent:1,recipients:[email]};
+  } finally { lock.releaseLock(); }
 }
 
 function entry_(user, ids, appUrl) {

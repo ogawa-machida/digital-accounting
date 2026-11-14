@@ -884,7 +884,7 @@ const firebaseConfig = {
   messagingSenderId: "864551639060",
   appId: "1:864551639060:web:0e3d1007b788433573ef01"
 };
-const APP_VERSION = '2026.11.07-213';   // 更新のたびに変える（画面下に表示し、古い版かどうかを見分ける）
+const APP_VERSION = '2026.11.14-214';   // 更新のたびに変える（画面下に表示し、古い版かどうかを見分ける）
 
 
 /* 説明文の読みやすさを整える：括弧を途中で割らず、長い説明は句点単位で改行 */
@@ -3513,6 +3513,12 @@ async function approveOne(e){
     approvalAiCheck
   });
   writeLog('承認', e, `${payerName(e.payerId)} ${e.purpose||e.payee||''}${approvalAiRows.length?`／AI差分確認 ${approvalAiRows.length}項目`:''}`);
+  // v214: 承認がDBに保存された後、申請者本人へ通知。通知失敗は承認を取り消さない。
+  if(e.type==='expense' && !e.testMode && !e.diagnosticRunId){
+    notify('entryApproved',{entryId:e.id}).then(r=>{
+      if(!r || !r.ok) showToast('承認は完了しましたが、申請者への承認メールを送信できませんでした：'+(r?.error||'通知設定を確認してください'));
+    }).catch(err=>{console.warn('承認通知に失敗',err);showToast('承認は完了しましたが、承認通知に失敗しました');});
+  }
 }
 async function returnEntry(e){
   if(!ensureFYOpen(e.fy)) return;
