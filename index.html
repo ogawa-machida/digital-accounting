@@ -884,7 +884,7 @@ const firebaseConfig = {
   messagingSenderId: "864551639060",
   appId: "1:864551639060:web:0e3d1007b788433573ef01"
 };
-const APP_VERSION = '2026.11.14-214';   // 更新のたびに変える（画面下に表示し、古い版かどうかを見分ける）
+const APP_VERSION = '2026.12.13-215';   // 更新のたびに変える（画面下に表示し、古い版かどうかを見分ける）
 
 
 /* 説明文の読みやすさを整える：括弧を途中で割らず、長い説明は句点単位で改行 */
@@ -2084,7 +2084,7 @@ function updateBadges(){
   if (isT()) {
     // v212: 役員承認待ちも含めた当年度の確認待ち総数。権限は従来どおり。
     set('bookScreen', fyEntries().filter(e=>e.status==='submitted').length);
-    set('settleScreen', settlePeople().filter(p=>p.ready).length);
+    set('settleScreen', settlePeople().filter(p=>p.ready).length + myUnconfirmedSettlements().length);
   }
   if (isP()) {
     set('bookScreen', visibleBookEntries().filter(e=>e.status==='returned' && entryIsMine(e)).length);
@@ -2223,6 +2223,7 @@ function renderHome(){
   if (isT() && treasurerActionable.length) html += `<button class="notice amber" data-go="submitted"><span class="n-body">あなたの確認待ち<span class="n-sub">支払申請を確認して、承認または差戻ししてください</span></span><span class="n-val">${treasurerActionable.length}件</span></button>`;
   if (isViewer() && viewerActionable.length) html += `<button class="notice amber" data-go="submitted"><span class="n-body">あなたの確認待ち<span class="n-sub">会計担当本人の支払申請を確認してください</span></span><span class="n-val">${viewerActionable.length}件</span></button>`;
   if (returned.length) html += `<button class="notice" data-go="returned"><span class="n-body">差戻し中<span class="n-sub">申請者の修正待ち</span></span><span class="n-val">${returned.length}件</span></button>`;
+  if ((isT()||isViewer()) && myUnconfirmedSettlements().length) html += `<button class="notice moss" data-go="settle"><span class="n-body">自分の精算・受取確認<span class="n-sub">実際に受取・返金した後に確認してください</span></span><span class="n-val">${myUnconfirmedSettlements().length}件</span></button>`;
   if (people.length) html += `<button class="notice navy" data-go="settle"><span class="n-body">精算待ち ${people.length}人<span class="n-sub">支払い ${yen(toPay)}／返金受取 ${yen(toBack)}</span></span><span class="n-val">›</span></button>`;
   if(isAdmin()){
     html += `<button class="notice moss" data-go="audit"><span class="n-body">監査の進み具合<span class="n-sub">${report ? `監査完了（${fmtTs(report.at)} ${esc(report.byName)}）` : `${ap.length}件中 ${audited}件 確認済み`}</span></span><span class="n-val">${ap.length?Math.round(audited/ap.length*100):0}%</span></button>`;
@@ -3577,6 +3578,12 @@ async function auditEntry(e, result){
 /* =========================================================
    精算
    ========================================================= */
+function myUnconfirmedSettlements(){
+  return me?.payerId ? settlements.filter(s=>!s.legacy && s.payerId===me.payerId && !s.payerConfirm) : [];
+}
+function settlementConfirmLabel(s){
+  return Number(s.net)>0 ? (s.way==='現金手渡し'?'現金を受け取りました':'受け取りました') : Number(s.net)<0?'返金しました':'差額なしを確認しました';
+}
 function renderSettle(){
   const el = $('settleScreen');
   if (isP() || isViewer()) return renderPayerSettle(el);
@@ -3584,9 +3591,11 @@ function renderSettle(){
   if (settleView) { metricBegin('settlement',settleView); return renderSettlePerson(el, settleView); }
 
   const people = settlePeople();
-  let html = `<p class="hint" style="margin-top:0">支払った人ごとに、たまった立替と仮払金を相殺して一度に精算できます。会う日に合わせて、承認済みの分をまとめて清算してください。</p>`;
+  let html = `<p class="hint" style="margin-top:0">立替払いした人へ支払う場合は、下の精算待ち一覧から対象者を選んでください。仮払金の支給は購入前にお金を渡す場合だけ使用します。</p>`;
+  const own=myUnconfirmedSettlements();
+  if(own.length) html += `<h2 class="section-title">自分の精算・受取確認</h2>${settlementHistory(own)}`;
   html += renderCashPreparation(people);
-  html += `<h2 class="section-title">精算待ち</h2>`;
+  html += `<h2 class="section-title">立替金・仮払金の精算待ち</h2>`;
   html += people.length ? people.map(p=>{
     const py = payerById(p.pid) || {name:'（不明）'};
     return `<button class="person-row" data-pid="${p.pid}">
@@ -3597,12 +3606,12 @@ function renderSettle(){
     </button>`;
   }).join('') : `<div class="empty" style="padding:24px">精算待ちはありません</div>`;
 
-  html += `<div class="panel" style="margin-top:16px"><h3>仮払金を渡す <small>行事の前に現金を預けるとき</small></h3>
+  html += `<details class="panel" style="margin-top:16px"><summary style="cursor:pointer;font-weight:700">仮払金の支給（購入前にお金を渡す場合のみ）</summary><p class="hint">立替済みの支出の精算には使用しません。</p>
     <div class="field"><select id="advPayer" style="width:100%;border:1px solid var(--line);border-radius:8px;padding:10px;font-family:inherit;font-size:14px;background:#fff">
       <option value="">渡す相手を選ぶ</option>${payers.filter(p=>p.active && !p.provisional).map(p=>`<option value="${p.id}">${esc(payerLabel(p.id))}</option>`).join('')}</select></div>
     <div class="inline-add" style="margin-top:0"><input type="date" id="advDate" value="${localDate()}"><input type="number" id="advAmount" placeholder="金額" inputmode="numeric" class="num"></div>
     <div class="inline-add"><input id="advMemo" placeholder="目的（例：夏祭り買い出し）"><button class="btn btn-navy sm" id="advAdd">記録</button></div>
-    <p class="hint">渡した仮払金は、その人の精算時に使った金額と相殺されます。</p></div>`;
+    <p class="hint">渡した仮払金は、その人の精算時に使った金額と相殺されます。</p></details>`;
 
   html += `<h2 class="section-title" style="margin-top:18px">精算の記録</h2>` + settlementHistory(settlements.slice(0,30));
   el.innerHTML = html;
@@ -3668,7 +3677,7 @@ function settlementHistory(list){
       <div class="tags">${s.payerConfirm ? `<span class="stamp-tag" style="border-color:var(--moss);color:var(--moss)">本人確認済 ${fmtTs(s.payerConfirm.at)}</span>` : `<span class="stamp-tag" style="border-color:var(--amber);color:var(--amber)">本人の確認待ち</span>`}</div>
       <div class="btn-row">
         <button class="btn btn-ghost sm" data-act="print">精算書を印刷</button>
-        ${(isP() || isViewer()) && s.payerId===me.payerId && !s.payerConfirm ? `<button class="btn btn-moss sm" data-act="confirm">${s.net>=0?'受け取りました':'返金しました'}</button>` : ''}
+        ${(isP() || isViewer() || isT()) && me.payerId && s.payerId===me.payerId && !s.payerConfirm ? `<button class="btn btn-moss sm" data-act="confirm">${settlementConfirmLabel(s)}</button>` : ''}
         ${isT() && !s.payerConfirm ? `<button class="btn btn-danger sm" data-act="cancel">取り消す</button>` : ''}
       </div>
     </div>`;
@@ -3689,9 +3698,9 @@ function bindSettlementCards(el){
 function renderSettlePerson(el, pid){
   const p = payerBalance(pid); const py = payerById(pid) || {name:'（不明）'};
   let html = `<button class="text-link" id="stBack" style="padding-left:0">‹ 精算待ち一覧</button>
-    <h2 class="section-title">${esc(payerLabel(pid))}さんの精算</h2>
+    <h2 class="section-title">${esc(payerLabel(pid))}さんの<span id="stKind">${p.advs.length?'仮払金の精算':'立替金の精算'}</span></h2>
     <div class="form-card">
-      ${p.approved.length ? `<div style="font-weight:700;font-size:13px;margin-bottom:4px">立替・仮払で支払った分</div>` : ''}
+      ${p.approved.length ? `<div style="font-weight:700;font-size:13px;margin-bottom:4px">${p.advs.length?'承認済み支出':'承認済みの立替金'}</div>` : ''}
       ${p.approved.map(e=>`<label class="check-row"><input type="checkbox" class="st-e" value="${e.id}" data-amt="${e.amount}" checked>
         <span class="c-body"><span class="voucher">${esc(e.voucherNo)}</span>${esc(e.purpose||e.payee||'')}<span class="hint" style="display:block;margin:0">${fmtDate(e.date)} ${esc(methodById(e.methodId)?.name||'')}</span></span>
         <span class="c-amt">${yen(e.amount)}</span></label>`).join('')}
@@ -3717,6 +3726,9 @@ function renderSettlePerson(el, pid){
     const net = sum('.st-e') - sum('.st-a');
     $('stDir').textContent = directionText(net, py.name);
     $('stNet').textContent = yen(Math.abs(net));
+    $('stKind').textContent=el.querySelector('.st-a:checked')?'仮払金の精算':'立替金の精算';
+    $('stDo').textContent=net>0?'支払いを記録する':net<0?'返金を記録する':'差額なしで精算する';
+    $('stDo').disabled=!el.querySelector('.st-e:checked,.st-a:checked');
     $('stNet').style.color = net>=0 ? 'var(--stamp-navy)' : 'var(--stamp-red)';
     return net;
   };
@@ -3784,7 +3796,7 @@ async function doSettlement(pid, recalc){
       showToast('診断用の精算を記録しました');
     } else {
       notifySettlementConfirm(sid);
-      showToast('精算を記録し、該当者へ受取確認のメール通知を送信しました');
+      showToast('精算を記録しました。本人の確認をお待ちください');
       if (confirm('精算書を印刷しますか？（受領印をもらう場合）')) printSettlement({...ups[`settlements/${sid}`], id:sid, createdAt:Date.now()});
     }
   } catch(e){ console.error(e); showToast(e.message==='STALE_SETTLEMENT'?'他の端末で状態が更新されています。画面を更新して精算内容を確認してください':'精算の記録に失敗しました'); if(uiAutoTestContext)uiAutoTestContext.settlementError=e?.code||e?.message||String(e); btn.disabled=false; }
@@ -3801,12 +3813,15 @@ async function cancelSettlement(s){
   showToast('精算を取り消しました');
 }
 async function confirmSettlement(s){
+  if(!me?.payerId || s.legacy || s.payerId!==me.payerId || s.payerConfirm) return showToast('本人の未確認の精算のみ確認できます');
   metricBegin('settlement_confirm',s.id);
-  if (!confirm(`${s.net>=0?`${yen(s.net)} を受け取りました`:`${yen(-s.net)} を返金しました`}。よろしいですか？`)) return;
+  if (!confirm(`${yen(Math.abs(s.net))}：${settlementConfirmLabel(s)}。よろしいですか？`)) return;
+  try {
   await R(`settlements/${s.id}/payerConfirm`).set({ at:TS(), name:me.name, uid:auth.currentUser.uid, ...(isTestMode()?{testMode:true,testRole:testProfile}:{}) });
   writeLog('精算確認', null, `${s.no} ${me.name}`);
   await metricEnd('confirmed');
   showToast('確認しました。ありがとうございました');
+  } catch(e){console.error(e);showToast('受取確認を記録できませんでした。再読み込みして確認してください');}
 }
 
 function renderPayerSettle(el){
@@ -3831,7 +3846,7 @@ function printSettlement(s){
     <h1>精　算　書</h1>
     <p class="right">${esc(s.no)}<br>精算日　${fmtDateFull(s.date)}</p>
     <p class="big">${esc(name)} 様</p>
-    <p>下記のとおり立替金・仮払金を精算いたしました。</p>
+    <p>下記のとおり${Number(s.adv)>0?'仮払金':'立替金'}を精算いたしました。</p>
     <table><thead><tr><th>伝票番号</th><th>日付</th><th>用途</th><th>支払方法</th><th class="r">金額</th></tr></thead>
     <tbody>${rows}${arows}</tbody>
     <tfoot><tr><td colspan="4">差引　${esc(directionText(s.net, payerName(s.payerId)))}（${esc(s.way)}）</td><td class="r">${yen(Math.abs(s.net))}</td></tr></tfoot></table>
@@ -3968,7 +3983,7 @@ function renderAudit(){
       <div><div class="lbl">支出</div><div class="val" style="color:var(--stamp-red)">${yen(exp)}</div></div>
       <div><div class="lbl">残高</div><div class="val big">${yen(book)}</div></div>
     </div>
-    ${pendingAdv?`<p class="hint" style="margin-bottom:0">未清算の仮払・立替：${yen(pendingAdv)}</p>`:''}
+    ${pendingAdv?`<p class="hint" style="margin-bottom:0">未精算の仮払・立替：${yen(pendingAdv)}</p>`:''}
   </div>`;
 
   html += `<div class="panel"><h3>例外チェック <small>正常な伝票より、気になるものを優先して確認</small></h3>` +
@@ -5930,7 +5945,7 @@ function renderSettings(){
       <div class="total-check"><span>銀行口座＋現金として照合する帳簿残高</span><b>${yen(reconPhysicalBook)}</b></div>
       <div class="field" style="margin-top:12px"><label>銀行口座の実残高</label><input type="number" id="reconBank" class="amount-input" inputmode="numeric" placeholder="通帳の残高"></div>
       <div class="field"><label>手元現金の実残高</label><input type="number" id="reconCash" class="amount-input" inputmode="numeric" placeholder="実際に数えた現金"></div>
-      <div class="total-check"><span>未清算の仮払金（自動）</span><b>${yen(reconAdv)}</b></div>
+      <div class="total-check"><span>未精算の仮払金（自動）</span><b>${yen(reconAdv)}</b></div>
       <div class="field" style="margin-top:12px"><label>確認メモ（任意）</label><input type="text" id="reconMemo" placeholder="例）9月末残高確認"></div>
       <div id="reconPreview" class="total-check" style="margin-top:10px"><span>銀行口座＋現金＋仮払金との差額</span><b>金額を入力してください</b></div>
       <button class="btn btn-primary full" id="reconSave" style="margin-top:10px" ${reconOpeningNeedsCheck?'disabled title="期首繰越金を確認してください"':''}>現預金残高を照合して記録する</button>
